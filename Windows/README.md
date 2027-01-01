@@ -1,7 +1,7 @@
 # DogSC Windows 客户端工程目录
 
 > 本目录存放 DogSC Windows 版的全部源码、测试与构建脚本。它是 `notes` 分支上的衍生产品线，独立于根目录的 macOS SwiftPM 包（`Package.swift` / `Sources/`）。
-> 完整存放契约与入库红线正主：[windows-source-layout.md](../docs/architecture/windows-source-layout.md)；工程文件格式契约：[project-format.md](../docs/architecture/project-format.md)。
+> 完整存放契约与入库红线正主：[windows-source-layout.md](../docs/architecture/windows-source-layout.md)；工程文件格式契约：[project-format.md](../docs/architecture/project-format.md)；技术选型定案：[windows-tech-stack.md](../docs/architecture/windows-tech-stack.md)（C#/.NET 8 + WinUI 3 上层、C++ D3D11 原生渲染核心）。
 
 ## 目录速查
 
@@ -10,7 +10,7 @@
 | `src/Core/` | 纯领域模型、`project.json` 数据结构、时间线与自动运镜纯算法（零 OS/UI 依赖） |
 | `src/Project/` | `.dogscproject` 目录包读写、原子保存与备份轮换、路径解析护栏、relink 与打包收编 |
 | `src/Capture/` | 屏幕/窗口采集、系统声音采集、鼠标轨迹与粗粒度键盘活动采集（生成 `pointer.jsonl`） |
-| `src/Media/` | 媒体解码（含 HEVC/ProRes 兼容）、帧合成渲染、导出编码与缓存 |
+| `src/Media/` | 媒体解码（含 HEVC/ProRes 兼容）、导出编码与缓存（C#），以及 `Native/` 下的 C++ D3D11 原生合成渲染核心 |
 | `src/HtmlMotion/` | WebView2 宿主、逐帧 `window.dogsc.seek(t)` 协议、HTML 动效与动态标题渲染 |
 | `src/App/` | 应用入口、依赖组装、窗口与编辑器 UI、偏好设置与目录引导 |
 | `src/Mcp/` | 本机回环桥接客户端与 stdio MCP 转发器 |

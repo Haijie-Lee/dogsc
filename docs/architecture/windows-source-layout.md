@@ -2,7 +2,7 @@
 
 > `[MODIFIED 2027-01-02]` ｜ 归口：`docs/architecture/`（域当前真相单页，原地更新）｜ 建立：2027-01-02
 > 适用范围：DogSC Windows 版源码在本仓库中的目录位置、命名边界、入库红线、构建产物隔离、跨平台共享资产单一真源（SSOT），以及与 Git 分支/PR 纪律的衔接。
-> 姊妹篇（用户工程文件格式与存放）：[project-format.md](project-format.md)。Git 分支与 PR 常驻纪律见根目录 `AGENTS.md` 与 [upstream-pr.md](../runbooks/upstream-pr.md)。
+> 姊妹篇：用户工程文件格式与存放 [project-format.md](project-format.md)；Windows 技术选型定案 [windows-tech-stack.md](windows-tech-stack.md)；功能 parity 账本 [windows-feature-parity.md](windows-feature-parity.md)；定案 ADR 与被否方案 [ADR-0001](../adr/ADR-0001-windows-port-tech-stack.md)。Git 分支与 PR 常驻纪律见根目录 `AGENTS.md` 与 [upstream-pr.md](../runbooks/upstream-pr.md)。
 
 ## 1. 仓库与分支定位
 
@@ -36,7 +36,7 @@ Windows/
 │  ├─ Core/               ← 纯领域模型、常量、时间线/自动运镜数据算法；对齐 Mac RecorderCore
 │  ├─ Project/            ← .dogscproject 目录包读写、原子保存、版本迁移、relink/收编、目录解析
 │  ├─ Capture/            ← 屏幕/窗口采集（WGC）、系统声音采集（WASAPI）、鼠标/键盘活动采集（pointer.jsonl）
-│  ├─ Media/              ← 解码（HEVC/H.264/ProRes 等）、帧合成渲染、媒体缓存、成片导出
+│  ├─ Media/              ← 解码（HEVC/H.264/ProRes 等）、帧合成渲染、媒体缓存、成片导出（含 Native/ C++ 渲染核心子目录）
 │  ├─ HtmlMotion/         ← WebView2 宿主、逐帧 seek 协议、HTML 动效与动态标题渲染桥接
 │  ├─ App/                ← 应用入口、主窗口与编辑器 UI、设置页、Known Folder 与首次选盘引导
 │  └─ Mcp/                ← 本地桥接客户端（loopback HTTP + Bearer Token）、stdio MCP 转发可执行程序
@@ -46,6 +46,7 @@ Windows/
 ```
 
 > 说明：`Windows/artifacts/` 也在本地创建好了实体文件夹供立即构建使用，但它被 `.gitignore` 忽略，克隆仓库后由首次构建脚本自动 `mkdir` 重建。
+> 技术栈分配已定案：域边界保持独立，具体实现为 C#/.NET 8（含 WinUI 3 上层）+ C++ D3D11 原生渲染核心（位于 `src/Media/Native/`）；各目录的 `.csproj`/`.vcxproj`、TFM 与 NuGet 依赖分配见 [windows-tech-stack.md](windows-tech-stack.md) §4。
 
 ### 2.2 `Shared/` 目录树（已建立骨架）
 
@@ -64,6 +65,7 @@ Shared/
 | `Windows/src/Project/` | `.dogscproject` 包目录读写、双快照原子保存、迁移备份、版本门控、`ProjectFiles` 等价路径解析、断链扫描/relink、打包收编、Known Folder 目录映射实现 | 录制编码器、视频帧渲染器、UI 弹窗类。目录内只做文件与模型持久化，错误以结构化异常/结果上抛给 `App` 层决定如何展示 |
 | `Windows/src/Capture/` | 显示器/窗口/区域枚举与采集、系统声音与麦克风采集、鼠标轨迹与粗粒度键盘活动采集、录制会话写入 `media/` 与 `events/pointer.jsonl` | 剪辑时间线编辑逻辑、UI 窗口样式绘制。采集帧率/编码参数读取 `Core` 模型，不自行发明配置键 |
 | `Windows/src/Media/` | 外部/包内媒体解码、时间线画面合成、背景与圆角/阴影渲染、字幕/贴纸叠加、导出编码（H.264/HEVC） | 把可再生成缩略图/波形/预渲染缓存写进 `.dogscproject` 包内（一律写缓存目录）；不直接改 `project.json` |
+| `Windows/src/Media/Native/` | C++ D3D11 原生渲染核心源码、HLSL/`CICompat.hlsli` 着色器、纹理池与显存账本、纯 C ABI 导出（`DogSC.Media.Native.vcxproj`） | 大型 3D 游戏引擎或 XAML/WinUI 头文件依赖；直接读写 `project.json`；把编译中间产物/输出留在本目录源码树 |
 | `Windows/src/HtmlMotion/` | WebView2 环境管理、按 DogSC 逐帧协议驱动 `window.dogsc.seek(t)` 与暂停/推进 Web Animations、离屏/视口截图帧回调给 `Media` | 修改 HTML 动效协议字段；绕过 `<!--dogsc-motion-v1-->` 标记约定随意执行不可控脚本 |
 | `Windows/src/App/` | 程序入口、依赖组装（Composition Root）、主窗口与剪辑界面、偏好读写、目录选择对话框、relink 交互界面 | 把平台目录解析逻辑散落在各个 UI 页面里（统一调 `Project` 层的目录服务）；在 UI 代码里拼写硬编码 JSON 键名（用 `Core` 类型） |
 | `Windows/src/Mcp/` | 本机回环（127.0.0.1）桥接客户端、Bearer Token 读取与传递、`agent-bridge.json` 端点解析、stdio MCP 请求转发 | 监听非回环网卡地址（禁止绑 `0.0.0.0`）；把 Token 写进命令行参数、stdout 日志、文档或提交进仓库的文件 |
@@ -162,5 +164,5 @@ test "$(git branch --show-current)" = "notes"
 ## 8. 与 Git 纪律的衔接
 
 - 日常在 `notes` 分支修改 `Windows/`、`Shared/`、`docs/architecture/` 后直接 `git add <显式路径>` 与 `git commit`；不要因为 `notes` 上存在这些文件而尝试切换到 `main` 开发。
-- `git push`（含推送 `notes` 到个人 Fork）和任何 GitHub 外发动作必须先获用户当次明确确认（本次契约落盘任务用户明确授权「commit 不用推送」）。
+- **Git 权限统一以根 `AGENTS.md` 为正主**：日常代码与文档在 `notes` 分支上按正常流程 `git add` / `git commit`；`git push`（含推送 `notes` 到个人 Fork）、`gh pr create` 及任何 GitHub 外发动作前须先获用户当次明确确认；当次用户另有明确指令时从其指令（各 `docs/` 文件不另加与根 `AGENTS.md` 冲突的 commit 限制）。
 - 手动切换到 `pr/*` 干净出口分支时，`Windows/`、`Shared/` 以及未跟踪/已跟踪私有文档会按 Git 树差异变动，务必先 commit 或 stash `notes` 工作区；推荐全程停留在 `notes` 使用临时索引「干净出口」流程。

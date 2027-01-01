@@ -19,3 +19,7 @@
    - 本 schema 生成的实例能被 Mac `RecorderCore` 的 `RecorderProject` 解码器成功解码并重新编码（`encode` → `decode` 往返无损语义）；
    - `project-format.md` §3.2 中的特殊规则（`additionalSources` 保留主源 ID `00000000-0000-0000-0000-000000000001` 不可占用、`exportSettings`/`timeline` 必填、条件省略键）在 schema 或配套校验器中正确表达。
 4. 本目录文件只放文本 JSON/JSON Schema，不放二进制样例或 `.dogscproject` 目录。
+
+## 上游同名映射账本（`source-map.json`）
+
+本目录同时是跨版本同步映射账本 `source-map.json` 的归口位置（文本 JSON，可正常纳入 Git 跟踪，不命中上游 CI 拒绝规则）。它在首批 `Windows/src/Core/` 模型映射建立时创建，支持逐条目 `alignedCommit` / `targetCommit` / `changeType` / `renamedFrom` 追踪（含部分模块里程碑同步、上游重命名与删除 tombstone；顶层 `baselineCommit` 仅代表上一次「全部条目均已对齐」的完整里程碑 commit），格式与同步 SOP 以 [windows-tech-stack.md](../../docs/architecture/windows-tech-stack.md) §4.2 为唯一准绳，不在本文件重复维护字段细节。

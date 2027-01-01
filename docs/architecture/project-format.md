@@ -2,7 +2,7 @@
 
 > `[MODIFIED 2027-01-02]` ｜ 归口：`docs/architecture/`（域当前真相单页，原地更新）｜ 建立：2027-01-02
 > 适用范围：DogSC 用户工程包（`.dogscproject`）的目录结构、`project.json` 编码与版本门控、媒体与指针文件引用、跨平台（macOS ↔ Windows）互通规则，以及 Windows 端用户数据目录映射。
-> 姊妹篇（源码目录布局与 CI 入库红线）：[windows-source-layout.md](windows-source-layout.md)。
+> 姊妹篇：源码目录布局与 CI 入库红线 [windows-source-layout.md](windows-source-layout.md)；Windows 技术选型定案 [windows-tech-stack.md](windows-tech-stack.md)。
 
 ## 0. 阅读约定与术语分账
 
@@ -14,7 +14,7 @@
 
 ## 1. 跨平台总体路线对工程格式的约束
 
-- **路线定案**：「格式与协议统一、两端原生实现」。Windows 版不试图交叉编译 SwiftUI/AVFoundation 代码，而是原生实现录制、渲染与 UI，但直接读写同一套 `.dogscproject` 目录包格式，不发明 `.dogscwin` 之类分叉格式。
+- **路线定案**：「格式与协议统一、两端原生实现」。Windows 版不试图交叉编译 SwiftUI/AVFoundation 代码，而是原生实现录制、渲染与 UI，但直接读写同一套 `.dogscproject` 目录包格式，不发明 `.dogscwin` 之类分叉格式。Windows 端具体技术栈已定案（C#/.NET 8 + WinUI 3 上层、C++ D3D11 原生渲染核心），详见 [windows-tech-stack.md](windows-tech-stack.md)。
 - 可行性基础：`Sources/RecorderCore/` 只依赖 Foundation（个别文件用 CryptoKit），不 import AVFoundation/AppKit/SwiftUI；工程文档模型集中在 `ProjectMediaModel.swift`、`ProjectModel.swift`、`ProjectTimeline.swift`、`ZoomAnimation.swift` 等纯数据文件中。
 - 工程包是**普通文件夹（目录包）而非 zip 单文件**：支持边录边写大视频、局部原子替换、双快照备份。zip 只作为跨机器传输时的外层打包手段（见 §7.4），解压后必须还原为 `<名称>.dogscproject/` 目录。
 
@@ -74,6 +74,29 @@
    - 拒绝空路径、拒绝绝对路径、拒绝按 `/` 或 `\` 切分后含 `..` 分量的路径；
    - 拼接并规范化后必须确认候选文件路径仍位于工程包根目录前缀之下（防符号链接/reparse point 逃逸出包外）；
    - 解析结果必须是真实存在的可读文件才返回有效 URL。
+4. **统一路径分类（Path Flavor）模型**：解析器与 relink 模块内部必须把每个字符串显式归类为以下四种之一（禁止只用一个布尔 `isAbsolute` 抹平语义）：
+   - `PackageRelative`：包内相对路径（不以 `/`、盘符或 UNC 开头，如 `media/screen-0001.mp4`）；
+   - `WindowsDriveAbsolute`：盘符绝对路径（`^[A-Za-z]:/`，规范化后盘符大写、分隔符统一 `/`）；
+   - `WindowsUNC`：网络共享路径（原始 `\\server\share\...` 或规范化表示 `//server/share/...`；内部表示必须保留 UNC 类型标签，不得与 POSIX 绝对路径混同）；
+   - `PosixAbsolute`：POSIX 根路径（`/...`，非 UNC）。
+   只有**本机平台原生且类型匹配的绝对路径**允许直接执行文件 I/O；遇到外来平台绝对路径（如 Windows 读 `PosixAbsolute`、Mac 读 `WindowsDriveAbsolute`）一律保留原字符串并标记离线进入 relink，**严禁猜测性映射**（例如禁止把 Mac `/Users/xxx/a.mp4` 映射成 Windows `C:/Users/xxx/a.mp4`，防误中同名无关文件）。
+5. **逆向互通边界（Mac 读 Windows 写入路径的真实后果）【Mac 已核实】**：上述 Mac 源码用 `hasPrefix("/")` 判断绝对路径，因此在**「不修改上游 Mac 解析器」的既定边界下**：
+   - 若 Windows 把外部素材写成 `D:/素材/a.mp4` 存进 `MediaAsset.path`，原版 Mac 打开时会把它当包内相对路径拼成 `<包根>/D:/素材/a.mp4` 查找而失败，使该外部素材显示离线（需用户在 Mac 上手动 relink）；
+   - 若 Windows 把 UNC 路径以 `//server/share/...` 写进 JSON，Mac 会把它当 POSIX 绝对路径去查 `/server/share/...`，同样无法访问；
+   - 因此「Windows 解析器认识盘符/UNC」只保证 Windows 本地自洽，**绝不等于原版 Mac 能直接解析 Windows 的外部绝对路径**。工程互通能力按 §6 的「自包含互通铁律」执行，不得笼统宣称带外部路径的工程包天然双向无缝互通。
+6. **包内每个路径分量的可移植性（不限于包基名）**：
+   - Mac 部分写入路径（如 `AssetLibrary.sanitized`）只替换 `/` 和 `:`，包内子文件夹与文件名仍可能包含 Windows 非法字符、保留名、尾随点/空格，或存在大小写敏感文件系统上才允许共存的 `A.png` 与 `a.png`；
+   - Windows 端**创建或收编写入包内**时，对每个路径分量（子文件夹名、文件名）强制执行 §7.3 清洗规则（非法字符 `:/\?%*|"<> ` 全部替换为 `-`，去尾随点/空格，保留名加 `_`，单分量含扩展名限制 ≤80 个 UTF-16 码元）；
+   - **大小写不敏感冲突**：同一目标目录出现大小写不同但折叠后同名的文件（或清洗后重名），给后来者插入 `-2`、`-3` 序号（放在扩展名之前），并**同步原子更新 `project.json` 中所有引用旧包内相对路径的字段**（`MediaAsset.path`、`ProjectMediaReference.relativePath`、`animationClips[].sourcePath`、`soundtrack.path` 等），确保包内自洽——**但若重命名对象属于 HTML 内部相对依赖文件/目录，必须遵循下面第 7 条，严禁只改 `project.json` 留下断链 HTML**；
+   - **不静默篡改用户原包**：直接打开既有 Mac `.dogscproject` 时，若文件系统实际存在对应文件则按原名读取，不在磁盘上悄悄改名原文件；规范化改名只发生在「打包收编生成的新副本 / 另存为新工程包」内。
+7. **HTML 动效依赖目录的收编与改名边界（对齐 Mac 原生策略）【Mac 已核实 + 契约要求】**：
+   - Mac 原生机制（`AssetLibrary.swift` 注释实证）：HTML 动效相对自身所在目录解析邻文件，收集时把**包含 HTML 页面与其全部本地相对依赖的最小公共目录子树**按相对布局镜像复制，使每个相对 URL 依然解析成功，且**「the page itself is never rewritten」（永不改写 HTML 页面内容本身）**；
+   - 【契约要求】Windows 收编/导入 HTML 动效时，按 Mac `AssetLibrary.htmlDependencies` 同名对齐规则收集依赖并做**最小公共目录子树相对镜像**：
+     - **递归依赖收集（同名对齐 `htmlDependencies(of:)`）**：以入口文件为起点，用 `visited`（记录路径含入口自身防循环回到入口）与 `found`（已收集集合去重）做递归遍历；**进入递归文本解析的扩展名限定为 6 个（不区分大小写）**：`html`、`htm`、`dmhtml`（DogSC 动效扩展名，不可漏）、`css`、`js`、`mjs`——其它类型依赖文件（如 `.png`、`.mp4` 等媒体文件）**本体仍收集保留，但不再作为文本往下解析引用**；递归总数上限 **`found.count < 200`**（与 Mac 一致防依赖爆炸）；文件须以 UTF-8 读取文本。
+     - **候选引用提取与过滤**：对齐 Mac 正则形状提取候选字符串（双/单引号包裹的非换行字符串，或 CSS `url(...)` 内容），跳过 `#` 开头锚点；用相对于当前文件所在目录的 URI 解析得到绝对 URL，**仅当解析结果为本地文件 URL（`file:` scheme）时接受**（由此天然排除 `http:`、`https:`、`data:` 等非本地 scheme，而非维护易漏的 scheme 黑名单），规范化路径后必须是真实存在的普通文件且不在 `visited`/`found` 中，才加入 `found` 与结果集合并递归展开。因此 `index.html → main.js → import "./util.js"` 这类嵌套 JS/MJS import 链会被完整收集。
+     - **镜像复制**：把「**入口 HTML 文件本身 + 全部已收集依赖文件**」放在一起计算**最小公共父目录**（各文件所在目录路径组件的最长公共前缀），将该目录子树内这些文件**保持相对路径布局原样复制**到工程包目标位置（确保入口 HTML 一定落在镜像子树内），`sourcePath` 写入口 `.html` 的新包内相对路径；全程**不改写 HTML/JS/CSS 文件内容字节**。
+   - **允许安全改名的边界**：只有**顶层入口 `.html` 文件名本身**需要清洗或避让重名时，才可直接修改顶层文件名（只要同级依赖相对路径不变，HTML 内部 `./` 相对引用不受影响），并同步把 `project.json` 的 `sourcePath` 写为新相对路径；
+   - **HTML 内部相对依赖的文件名或目录名若非法/冲突**（例如 HTML 内引用了 `./a?.png`，含 `?` 在 NTFS 上根本无法创建，或 `CON.png`、依赖目录重名冲突）：在「不改写 HTML 原文」前提下自动改依赖名就会弄断引用，因此**第一里程碑固定执行「拒绝自动改名，报可操作的 repackage 错误」**——明确列出具体哪个 HTML 文件、哪一行引用了哪个含非法名/冲突的依赖，提示用户在源目录重命名依赖并同步更新 HTML 后重新导入，或先把 HTML 资源整理打包。在实现完整的 HTML/CSS/JS 依赖图重写器（覆盖嵌套目录、URL 百分号编码如 `%20`、相对 `../` 解析、大小写重定向）并配齐端到端渲染 golden 之前，**严禁自动重命名 HTML 内部依赖文件却只更新 `project.json`**。
 
 ## 3. `project.json` 编码、字段与版本契约
 
@@ -111,6 +134,14 @@
 
 【契约要求】Windows 端必须完整复刻上述三条语义，特别是「未来版本错误绝不回退到旧快照再写回」和「迁移前先把原始字节备份成功再动内存/磁盘上的 `project.json`」。读到 `version` 高于自身支持的版本时，只能向用户提示升级客户端并退出只读/拒绝写盘，不得强行打开后自动保存。
 
+**`decodeProjectData` 解码与修复的精确顺序**【Mac 已核实，定义于 [ProjectStore.swift](../../Sources/DogSCApp/Persistence/ProjectStore.swift)】：
+主文件与 `project.previous.json` 走同一解码修复函数，顺序固定如下（Windows 不得跳过第 2、3 步导致可恢复的 v23~28 工程被判损坏拒开）：
+1. `JSONDecoder`（`iso8601` 日期策略）解码 `RecorderProject`（`init(from:)` 内部已执行版本区间检查、`additionalSources` ID 唯一性与保留主源 ID 拒绝、markers 合法性过滤与 `<28` 屏幕外观迁移）；
+2. **EDT-072 退役资源清理**：从 `timeline.animationClips` 移除 `sourcePath` 扩展名（不区分大小写）为 `riv` 或 `dmotion` 的项，并从 `timeline.mediaAssets` 移除 `path` 扩展名为 `riv` 或 `dmotion` 的项（这类退役格式会画出空盒，磁盘文件在下次保存时才更新）；
+3. **悬空录制源修复**：在模型校验**之前**调用等价于 `RecordingSourceEditing.droppingMissingSources(from:)` 的修复，剔除引用已缺失录制源的无效主轨片段，返回修复后模型与被丢弃片段数 `droppedSegments`（作为 `ProjectLoadResult.droppedSourceSegments` 返回上层告知用户）；
+4. **模型校验**：执行 `ProjectValidator.validate` 等价校验，通过才返回加载成功；
+5. **落盘时机**：上述第 2、3 步内存修复在加载时不直接写回磁盘 `project.json`，与 Mac 一致在下次正常保存时才发布。
+
 ### 3.4 原子保存与 `project.previous.json` 轮换契约【Mac 已核实】
 
 保存前先经 `ProjectValidator.validate` 校验模型合法性（Windows 端在写盘前也必须做等价模型自检，至少覆盖时间区间非负/有限、ID 引用存在、路径合法）。
@@ -120,6 +151,44 @@
    - 本 epoch 首次提交（`assumeExistingIsValid = false`）：只有当旧 `project.json` 能被 `decodeProjectData` 成功解码验证时，才把旧内容原子写入 `project.previous.json`；旧文件已损坏时不覆盖上一份好备份。
    - 本 epoch 内后续连续自动保存（`assumeExistingIsValid = true`）：复制当前已提交的 `project.json` 到临时文件并原子替换 `project.previous.json`。
 4. 最后用新临时文件原子替换 `project.json`（Windows 端使用同卷原子替换/移动 API，如 `ReplaceFileW` 或 `File.Replace`/`MoveFileEx` 的 `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`，禁止「先删 `project.json` 再复制新文件」的非原子两段操作）。
+
+### 3.5 保存会话顺序、epoch/revision 发布闸门与移动屏障【Mac 已核实 + 契约要求】
+
+仅有文件原子替换不足以保证数据安全。Mac 的 `ProjectRepository`（[ProjectRepository.swift](../../Sources/DogSCApp/Persistence/ProjectRepository.swift)，Swift `actor`）负责在异步防抖保存与包移动并发时防止旧快照覆盖新快照（SAV-001）：
+
+- **Mac 已核实机制**：
+  - **epoch 隔离与路径白名单**：状态按 `ProjectSessionEpoch` 隔离，每个 `EpochState` 记录当前 `packagePath`、`knownPackagePaths`、`highestCommittedRevision` 与 `highestMovedRevision`；`invalidatedEpochs` 记录已作废 epoch。入口若 `session` 路径不在 `knownPackagePaths` 内抛 `sessionMismatch`。
+  - **revision 单调门**：若 `revision <= highestCommittedRevision`，不写盘直接返回当前已提交 revision。
+  - **actor 外 staging + 超时门**：校验、编码与写 `.project-save-<UUID>.json.tmp` 在 actor 外执行（actor 保持可重入，防止一次磁盘卡顿阻塞后续关闭前的最终 flush），staging 带 **10 秒超时保护**。
+  - **发布前二次闸门**：staging 落盘回到 actor 后先检查 epoch 仍有效且未 `invalidate`（否则丢弃临时文件返回 nil）；再检查 `revision > highestCommittedRevision`（过期 staging 只丢弃、**绝不轮换 `.previous` 或改 `project.json`**）。
+  - **包移动重定向**：若 staging 期间包路径已变（`packagePath != activePackagePath`），先在当前包路径找同名 staging 文件（移动会把包含临时文件的整个目录一起搬走）：找到则在当前路径提交；找不到（移动时尚未落盘的 staging 遗留旧目录）则丢弃旧 staging 并针对当前路径重新 `persist` 该快照。临时文件清理在 `defer` 中兜底。
+  - **flush 与 `flushAndMove` 屏障**：`flush` 是关闭前同 actor 屏障；`flushAndMove`（带 `highestMovedRevision` 单调保护）在同一串行轮次内完成最后一次 flush 与目录移动；`invalidate(epoch)` 使后续该 epoch 的迟到写入全部失效。
+
+【契约要求】Windows `src/Project/` 实现等价发布协议（可用单消费者 `Channel` 消息循环或串行 Semaphore 配合状态机实现）：
+1. staging（校验、编码、写临时文件）在锁外执行并带 10 秒超时门，但必须配备等价于 Mac `ProjectStageContinuationGate` 的 **`StageCompletionGate` 一次性结算门**：用锁内 `completed` 标志保证 `timeout` / `cancel` / `success` 三个终端结果**只有一个获胜**。**超时或取消一旦已向调用方结算，后台 I/O 即使因忽略取消令牌而继续完成并最终成功，其迟到结果也只能执行「删除该临时 staging 文件并返回」，绝不进入发布临界区或发布队列**。只有成功抢到首次结算权的 staging 结果，才允许进入串行发布临界区执行「检查 epoch 有效 + 检查 `revision > highestCommittedRevision` + 轮换 `.previous` + 原子替换 `project.json` + 推进 `highestCommittedRevision`」，且该整段检查与发布必须在同一个不可交错的串行临界区内完成；
+2. 移动与关闭是串行屏障：`flushAndMove` 必须在同一串行轮次内完成末次提交与目录移动；若 staging 完成时目标目录已移动，按「当前路径找同名 staging → 无则按当前路径重 staging → 始终只写当前路径」规则执行，**严禁往已移动走的旧路径写回而复活一个幽灵旧目录**；关闭或会话失效（`invalidate`）后到达的迟到 staging 直接删除不发布；
+3. 命名分层：持久化闸门用的 `SaveRevision`（保存 revision）与 MCP 工具用的 `TimelineRevision`（时间线乐观锁 `revision`）职责不同，C# 类型与命名必须区分，禁止共用一个含义模糊的裸 `int` 互相替代。
+**同卷与文件共享句柄硬约束（Windows 目录移动平台前提）【契约要求】**：
+- Windows `MoveFileExW` / `Directory.Move` **移动目录时目标必须在同一驱动器卷内**（跨卷目录 rename 不被系统支持）；同时 Windows 下打开文件句柄若未包含 `FILE_SHARE_DELETE`（对应 .NET `FileShare.Delete`），会阻碍对该文件/所在目录的重命名、移动或删除（Windows 目录 rename 要求目录内所有仍打开的句柄都允许 delete 共享）。
+- **默认工作暂存目录强制与工程归档目录同卷**：未保存/录制中工作目录默认放在工程归档根目录的**同一卷**下（见 §7.1 更新后的映射），从源头保证 `flushAndMove` 是同卷原子移动。若目标路径与源暂存路径被判定为**跨卷**：第一里程碑对移动操作直接 **fail fast** 报清晰错误，提示使用「另存为副本」而非直接移动，**绝不直接调用 `MoveFileExW` 失败或做「先删源再复制」的非原子操作**；跨卷迁移若未来开放，只能走独立事务「复制到目标卷内 `.tmp-move-<UUID>` 临时包 → 完整校验媒体与 `project.json` 可解码 → 目标卷内原子 rename 发布 → 确认目标成功后清理源」，本文档在其落地前明确不提供跨卷直接 `flushAndMove`。
+- **打开句柄共享与关闭时序**：录制暂存与 staging 期间打开的文件流，`FileShare` 至少包含 `FileShare.ReadWrite | FileShare.Delete`；凡涉及独占替换或移动包目录前，必须先将媒体写入流/不需要的读句柄关闭（`Dispose`），保证发布与目录 rename 不被占用拒绝。对超时后仍在后台运行的迟到 staging I/O：因其只允许「结算失败后删除自己的临时文件」，若该临时文件已随包一起移动到当前路径，它删除的目标路径按当前已知包路径解析（或仅删除自己仍持有的文件句柄对应文件对象，通过句柄级删除避免误删新文件），不得操作旧路径字符串去删同名新文件。
+- 测试补充（并入下方第 4 条必写测试集）：⑤ 模拟源与目标跨盘符路径 → 断言 `flushAndMove` fail fast、源包完整未动；⑥ 打开带 `FileShare.Delete` 的读句柄时执行移动/清理成功，且打开未关写流时移动前关闭逻辑生效；⑦ 超时后迟到的写盘在包移动后才完成 → 断言既不往旧路径重建目录、也不覆盖当前新包内任何正式文件。
+
+4. **必写自动化并发测试**（落 `Windows/tests/`）：① 人为阻塞 revision=10 的 staging 使其晚于 revision=11 完成 → 断言最终 `project.json` 为 revision=11 内容且 `.previous` 未被旧 staging 覆盖；② `flushAndMove` 与在途 autosave 并发 → 断言旧路径未被重建、最新内容在当前路径；③ close/invalidate 后释放迟到 staging → 断言无写盘；④ **超时门测试**：人为挂起写盘使第 10 秒先返回 timeout 给调用方，随后释放被阻塞的写盘让其成功 → 断言 `StageCompletionGate` 拦截迟到成功，包内 `project.json` 未被写入/替换、`.previous` 未轮换、迟到临时 staging 文件已被清理；⑤⑥⑦ 执行上方同卷与句柄共享测试。
+
+### 3.6 录制完成发布协议（媒体、工程快照与 recovery 状态机）【Mac 已核实 + 契约要求】
+
+`project.json` 的原子替换只保证 JSON 文件本身完整，**不保证它引用的 MP4/M4A/`pointer.jsonl` 已封口可解码**。Mac 在录制收尾时有明确的跨资源提交顺序（源码依据 [AppModel.swift](../../Sources/DogSCApp/App/AppModel.swift) 录制归档段与 [ProjectStore+Catalog.swift](../../Sources/DogSCApp/Persistence/ProjectStore+Catalog.swift) 的 `RecoveryManifest`：`state` 字符串中可恢复状态集 `recoverableStates = ["recording", "paused", "failed"]`，定稿完成标记为 `"complete"`）。Mac 原则是：**录制完成的工程在编辑器出现前必须已是持久化完好的工程；任何失败或崩溃都必须让该次录制在下次启动时可恢复，因此最后一步才写 `"complete"`**。
+
+【契约要求】Windows 录制会话必须实现以下持久化状态机，严格按顺序推进、不可跳步：
+1. **`recording` / `paused`（录制进行中）**：工作工程包内允许先写初始 `project.json`（含当前 manifest 指向正在写入的媒体文件），但 `recovery/manifest.json` 的 `state` 必须保持 `"recording"`（暂停时为 `"paused"`），**严禁提前写 `"complete"`**；
+2. **所有已启动采集轨 finalize 封口**：停止录制后，对屏幕视频、系统声、麦克风、摄像头等**所有已启动的轨道**执行 finalize 封口并关闭文件写入句柄；若系统声单独暂录，按 [windows-tech-stack.md](windows-tech-stack.md) §3.5 的重叠区裁切规则合并进主 `screen` MP4；
+3. **媒体可用性验证与辅轨/指针持久化**：验证主录屏文件存在、非空、可打开解码且时长有效（`duration > 0` 且至少有一帧可解码画面）；把 `manifest` 中缺失或录制失败的辅轨引用清理干净（防止悬空引用触发工程加载校验失败），并将最终鼠标事件流写入 `events/pointer.jsonl`（完成首帧前预滚对齐与坐标裁剪）；
+4. **工程快照 flush 与归档移动**：通过 §3.5 持久化通道对最终工程快照执行带 `SaveRevision` 闸门的 `flush`；若仍在工作暂存目录，按 `flushAndMove`（遵循同卷规则）安全移动/归档到默认工程目录（如 `<工程根>/项目/`），并确保更新后的 `project.json` 在新位置已落盘、引用的 `relativePath` 均可解析；
+5. **最后写入 recovery `complete` 标记**：上述 1～4 步**全部成功后**，才把 `recovery/manifest.json` 的 `state` 通过「写临时文件 + 原子替换」更新为 `"complete"`。此标记代表「该次录制已完整定稿归档，无需再进入未恢复录制列表」；
+6. **失败、取消与崩溃语义**：第 2～5 步任一步发生错误、用户取消或进程崩溃，**严禁写入 `state = "complete"`**。下次启动的恢复扫描只针对 `state ∈ {"recording", "paused", "failed"}`（即可恢复状态集）的工作包执行恢复/修复流程（或交用户确认恢复/丢弃）；已经是 `"complete"` 的包不再重复进入崩溃恢复流程。
+
+【必写崩溃注入测试】在第 2、3、4 步刚结束、第 5 步未执行时分别模拟进程被强制终止（kill 测试子进程）并重启恢复扫描，断言：① `recovery/manifest.json` 均非 `"complete"` 且能被恢复列表发现；② 补完第 5 步后，`state="complete"` 生效且工程引用的全部媒体与指针文件均可解码读取。
 
 ## 4. 媒体编码、跨平台兼容与降级契约
 
@@ -135,6 +204,18 @@
 1. **Windows 录制默认编码使用 `H.264`（`captureCodec = "H.264"`），容器 `.mp4`**。理由：Windows 大量机器未安装 HEVC 解码扩展，且 WebView2/Chromium 播放 HEVC 依赖系统解码器不保证可用；`CaptureCodec` 枚举本身已定义 `"H.264"`，写这个值 Mac 端原生认识。HEVC 仅作为用户显式选择的可选项。
 2. **跨端读取异构编码素材必须依赖 FFmpeg 或等价多格式解码器**，不能只依赖 Windows 自带 Media Foundation 默认解码器：Mac 录的 HEVC `.mp4` 需要 HEVC 解码，Mac 的 ProRes `.mov` 需要 MOV 容器解析 + ProRes 解码。Windows 端解码器应在工程打开时对包内每个 `relativePath` 做可解码性探测并给出明确提示。
 3. **外部图片/音频引用**：Mac 外部素材扩展名支持 `heic`、`tiff` 等 Apple 常见格式（见 [PostProductionModel.swift](../../Sources/RecorderCore/PostProductionModel.swift)），Windows 端解码器不保证支持 HEIC；遇到不支持编码的外部素材应标记素材离线/不支持解码，不得让工程加载崩溃。标题音效常用 `.m4a`（AAC），两端均应支持解码。
+4. **录制音轨在媒体容器中的归属（决定 Mac 能否原生读出声音）**【Mac 已核实 + 契约要求】：
+   - 源码依据 `TimelineCompositionBuilder.loadRecording`（[TimelineCompositionBuilder.swift](../../Sources/DogSCApp/MediaEngine/TimelineCompositionBuilder.swift)）：Mac 加载录制时用 `screenAsset = AVURLAsset(url: screenURL)`，**主画面 `screen` 取 `screenAsset` 的 `.video` 轨，系统声音 `systemAudio` 也取同一个 `screenAsset` 的 `.audio` 音轨**；麦克风则从 `manifest.microphone.relativePath` 指向的独立 `microphoneURL` 取 `.audio` 轨。`ProjectMediaManifest` 只有 `screen`、`camera`、`microphone`、`pointerEvents` 四个字段，**没有独立的 `systemAudio` manifest 字段**。
+   - 因此 Windows 录制定稿写包必须遵守：
+     - **系统 loopback 声音定稿必须作为主 `media/screen-XXXX.mp4` 的音轨**（H.264 视频轨 + 系统声 AAC 48 kHz 音轨）。**定稿音轨采用「共同重叠区裁切」而非保留首帧前全部预录样本**（对齐 Mac `NativeScreenRecording.insertAlignedSystemAudio`：源裁切起点 `max(-rawOffset, 0)`、目标放置点 `max(rawOffset, 0)`、插入时长取音视频共同重叠长度；`rawOffset` 定义与探针验收见 [windows-tech-stack.md](windows-tech-stack.md) §3.5）。晚开始的前导空白通过容器音轨 `timeRange`/edit list 表达使读取器得到正确的 `audioRange.start`；首帧前预录段与超出视频的尾部**不写入定稿音轨**。禁止另造 `systemAudio` manifest 字段；
+     - **麦克风单独编码 AAC 写 `media/microphone.m4a`** 并填入 `media.microphone.relativePath`（未录麦克风则省略 `media.microphone`）；
+     - 摄像头画中画写入 `media.camera.relativePath`（`.mp4` 容器）；仅摄像头模式（`cameraOnly`）按 Mac `cameraIsPrimary` 语义让摄像头视频承担 `media.screen` 视频轨；
+     - WAV/PCM 只允许作为录制中 `recovery/` 或工作区的临时缓冲，发布前必须转封进上述标准位置。若坚持任何特殊场景用 WAV 作最终持久文件，必须先过 Mac 真机 `AVURLAsset` 读取 golden 验证并明确写入对应既有 `relativePath` 字段。
+5. **VFR 与录制引用对齐字段语义**【Mac 已核实】：
+   - `CaptureStreamCadence`（[CaptureStreamCadence.swift](../../Sources/DogSCApp/Capture/CaptureStreamCadence.swift)）明确规定屏幕采集保持 **VFR 原始呈现时间戳、不丢帧、不合成补帧回调**。`capture.captureFrameRate` 是采集目标帧率配置而非强制 CFR 网格；导出阶段映射到 `OutputFrameSchedule` 的 90 kHz CFR 帧网格时，**源帧选取/保持/裁切起点 spanning 帧处理/随机 seek 规则必须遵循 [windows-tech-stack.md](windows-tech-stack.md) §3.4「VFR 源帧选择」契约**（不得直接逐帧同步抽样取未来帧或在静态长帧空档输出黑帧）。
+   - `ProjectMediaReference`（[ProjectMediaModel.swift](../../Sources/RecorderCore/ProjectMediaModel.swift)）完整对齐字段：`relativePath`、`startOffset`（时间线放置偏移，非负）、`sourceStartTime`（源内前导裁切秒数，非负）、`sourceTimeScale`（可选，有限且 `>0` 才保留否则归一化为 nil，表示每单位工程时间消耗的源内秒数，用于补偿独立设备时钟率漂移）、`sourceEndTime`（可选，有限且 `>=0`，源内共同停止边界）与 `syncAnchors`（`[MediaSyncAnchor]`）。
+   - `MediaSyncAnchor` 含 `id: UUID`、`sourceTime: TimeInterval`、`offset: TimeInterval` 三个字段（`MediaSyncAnchorCurve` 按 `sourceTime` 升序、同值按 `id.uuidString` 排序做局部偏移插值，处理非线性分段漂移）；`syncAnchorsRelativeToClock` 为模型内部偏移基准标记（读取时按模型计算属性 `syncAnchorsForPlayback` 语义使用，不重复手算双重偏移）。
+   - **【防误裁警示】**`media.screen` 引用字段服务于**主录屏视频**；`TimelineMediaPlan` 构建系统声 placement 时并不读 `media.screen` 的 `startOffset`/`sourceStartTime`/`sourceTimeScale`，而是用容器内音轨 `timeRange` 与视频 `timeRange` 现场重建（见 [windows-tech-stack.md](windows-tech-stack.md) §3.5 公式）。因此**严禁把系统声 lead 写进 `media.screen` 的上述字段**（否则主视频会被裁错）；系统声的声画对齐权威是容器内音轨 `timeRange` 与采集端音频重采样校时钟（详见 tech-stack §3.5）。
 
 ### 4.3 macOS 专属字段与资源的降级规则【契约要求】
 
@@ -167,16 +248,19 @@ Windows 读取 Mac 工程时，遇到以下平台专属值必须降级而非报�
 2. **Windows 修饰键映射约定**：`Ctrl` → `"control"`，`Shift` → `"shift"`，`Alt` → `"option"`，`Win` 键 → `"command"`；`CapsLock` → `"capsLock"`；`Fn` 无法由标准 Win32 钩子可靠获取，允许不写 `"function"`。
 3. **隐私红线**：`keyboardActivity` 只允许记录上表 10 种粗粒度活动类别。代码注释明确禁止记录文本内容、按键码、单个未修饰按键、剪贴板内容或窗口名称。Windows 键盘钩子绝不可把用户输入的具体字符写进 `pointer.jsonl` 或任何日志。
 4. **采集内部标记不落盘**：`outsideCaptureClick` 只是录制停止前的采集候选标记，在 Mac 最终对齐持久化前会被丢弃。Windows 端写 `pointer.jsonl` 时不得写入该字段或把框外点击混入最终事件流。
+5. **首帧前预滚（pre-roll）种子规则**【Mac 已核实，见 `PointerTimelineAlignment`（[PointerTimelineAlignment.swift](../../Sources/RecorderCore/PointerTimelineAlignment.swift)）】：以 `shift = max(startOffset, 0) - max(sourceStartTime, 0)` 平移原始事件时间（原始录制事件以独立 host 时钟为起点记录时，先用相对采集启动偏移存原始秒数，落盘前对齐到工程时间轴）：平移后 `time < 0` 的事件不写入负时间；但若第一个保留事件 `time > 0.000_001` 且之前存在预滚位置样本，则取**最后一个 `keyboardActivity == nil` 的预滚样本**在 `time = 0` 处插入一条 `kind: "move"`、`location` 等于该预滚位置、沿用其 `modifiers`/`cursorAssetID`/`isDragging` 的非点击种子。严禁把整条轨迹后移留出空白，严禁把预滚内的点击压入 `t=0` 制造「幻影点击」缩放；输出序列按 `time` 保持单调有序。
 
 ## 6. 断链重链接（relink）与打包收编契约
 
 【Mac 已核实】`ProjectStore` 有 `relocatedRelativePath(for:session:allowedDirectories:)`（[ProjectStore.swift](../../Sources/DogSCApp/Persistence/ProjectStore.swift)）：当包内 `relativePath` 失效时，只在允许的包内目录（如 `media`）下寻找同名普通文件，**当且仅当匹配到唯一一个文件时才接受自动修复**，有多个同名候选时保持未决交由用户显式处理（防静默接错素材）。外部绝对路径素材失效则靠 relink 替换 `path`。
 
 【契约要求（Windows 端）】
-1. **断链判定**：工程打开时对所有引用路径执行存在性与可读性检查，生成离线素材清单，区分「包内相对路径缺失」与「外部绝对路径不可达（跨机器常见）」。
+1. **断链判定**：工程打开时对所有引用路径执行存在性与可读性检查，生成离线素材清单，区分「包内相对路径缺失」与「外部绝对路径不可达（跨机器常见）」；外来平台的绝对路径（按 §2.3 Path Flavor 判定为非本机原生绝对路径）**直接归入外部离线清单，绝不进入包内路径拼接或盘符猜测映射**。
 2. **自动重链接（只读扫描，不改原目录）**：优先在包内允许目录做「同名且唯一」匹配；对外部绝对路径失效，可基于 `MediaAsset.name`（文件名）+ 文件大小/扩展名在用户指定的候选根目录（如素材库目录、用户手动选中的目录）做搜索。候选多于一个时绝不自动绑定，展示候选路径由用户确认。
 3. **手动批量 relink**：用户为一个缺失素材指定新文件后，若其它缺失素材与新文件位于同一目录且原路径目录结构相对一致，应提供「一键重定位同目录其余缺失素材」选项，确认后才批量更新 `path`。
-4. **打包收编（Collect / Make Portable）**：提供显式命令把 `MediaAsset` 中指向包外绝对路径的素材复制进工程包（建议放 `media/imported/` 或既有兼容的 `AI/素材/` 等包内目录，若新增子目录位置须先验证 Mac 端读取兼容——**最稳妥是复制后通过 `additionalSources` / 既有支持包内相对路径的字段或 Mac 自身素材导入机制收纳；若直接改 `MediaAsset.path`，先确认 Mac 端 `resolveMediaPath` 支持该相对路径**，实测 Mac `resolveMediaPath` 对非 `/` 开头路径走 `resolve(relativePath:)`，因此复制到包内并把 `path` 写成 `/` 分隔的包内相对路径对 Mac 兼容）。复制冲突时追加 `-1`、`-2` 序号不覆盖已有文件；收编成功并保存后工程自包含，可整包拷走。
+4. **打包收编（Collect / Make Portable）**：提供显式命令把 `MediaAsset` 中指向包外绝对路径的素材复制进工程包（建议放 `media/imported/` 或既有兼容的 `AI/素材/` 等包内目录，若新增子目录位置须先验证 Mac 端读取兼容——**最稳妥是复制后通过 `additionalSources` / 既有支持包内相对路径的字段或 Mac 自身素材导入机制收纳；若直接改 `MediaAsset.path`，先确认 Mac 端 `resolveMediaPath` 支持该相对路径**，实测 Mac `resolveMediaPath` 对非 `/` 开头路径走 `resolve(relativePath:)`，因此复制到包内并把 `path` 写成 `/` 分隔的包内相对路径对 Mac 兼容）。复制时执行 §2.3 第 6 条的路径分量清洗与大小写不敏感冲突改名，并同步改写全部引用字段；文件名冲突追加 `-1`、`-2` 序号不覆盖已有文件；收编成功并保存后工程自包含，可整包拷走。收编过程中源文件本身不可读导致未能收编的素材，必须生成「未收编外部素材清单」向用户明示，不得静默跳过却宣称工程已自包含。
+
+**自包含互通铁律**：Mac 与 Windows 双向直接互通的承诺**仅对「所有时间线与媒体引用均为包内 `PackageRelative` 的自包含工程包」成立**。任何含外部原地引用绝对路径的工程包在跨端交付前，默认必须先执行打包收编；只有用户显式确认「保留外部引用不打包」时才允许直接发出，并必须告知对方打开后将出现离线素材、需手动 relink。
 
 ## 7. Windows 用户数据目录存放契约
 
@@ -187,7 +271,7 @@ Windows 读取 Mac 工程时，遇到以下平台专属值必须降级而非报�
 | 数据类别 | macOS 位置（已核实） | Windows 契约位置 | 说明 |
 |---|---|---|---|
 | 默认已保存工程 | `<Movies>/DogSC/项目/`（`ProjectStore.savedProjectsFolder`，偏好键 `cn.laogou.dogsc.projects-folder` 可自定义） | `<FOLDERID_Videos>\DogSC\项目\`（或用户首次启动选定的工作根目录下 `项目\`） | 用户可在设置中改路径；解析结果若指向 OneDrive 同步目录，首次录制前给出大文件同步提示 |
-| 录制中 / 未保存工作工程 | `~/Library/Application Support/DogSC/未保存项目/`（`ProjectStore.workingProjectsFolder`） | `%LOCALAPPDATA%\DogSC\WorkingProjects\`（或所选工作盘的本地暂存区） | **禁止放 `%APPDATA%`（Roaming）**：大视频会随漫游用户配置同步；优先放本地盘避免网络重定向写盘抖动 |
+| 录制中 / 未保存工作工程 | `~/Library/Application Support/DogSC/未保存项目/`（`ProjectStore.workingProjectsFolder`） | **默认与工程归档目录同卷**：取归档根目录的同级暂存目录（如归档目录为 `<盘>:\...\DogSC\项目\` 时，工作暂存放 `<盘>:\...\DogSC\未保存项目\`；归档在默认 `<FOLDERID_Videos>` 下时对应 `<FOLDERID_Videos>\DogSC\未保存项目\`），保证 `flushAndMove` 同卷移动 | **必须与归档目录同卷**（Windows 不支持跨卷目录原子 rename）；**禁止放 `%APPDATA%`（Roaming）**（防漫游同步大文件），也不要跨盘默认放 `%LOCALAPPDATA%`（C 盘）再移到 D 盘；禁与归档目录不同卷默认绑定 |
 | 导出成片目录 | `<Movies>/DogSC/导出/` | `<FOLDERID_Videos>\DogSC\导出\`（可配置） | 默认导出文件名不含非法字符 |
 | 共享素材库 | `<Movies>/DogSC/共享素材/`（`AssetLibrary.sharedMediaFolder`） | `<工作根>\共享素材\` | 与工程目录同级管理，方便整盘搬迁 |
 | 动效风格模板包 | `<Movies>/DogSC/模板/`（`MotionTemplateLibrary.folder`） | `<工作根>\模板\` | 同上 |
@@ -221,6 +305,21 @@ Windows 读取 Mac 工程时，遇到以下平台专属值必须降级而非报�
 - 本机日常保存、自动保存、编辑器打开的对象永远是 `<名称>.dogscproject/` 目录。
 - 跨机器/跨平台互传如需单文件传输，使用 ZIP 压缩，建议扩展名 `<名称>.dogscproject.zip`。**ZIP 内第一层必须有且只有一个根目录 `<名称>.dogscproject/`**，所有文件路径分隔符用 `/`，UTF-8 文件名编码标志位开启；解压后直接得到标准目录包。
 - 不要把 zip 内容直接平铺在压缩包根目录（否则解压后散成一堆文件夹，Mac 与 Windows 都无法按工程包识别）。
+- **跨端 ZIP 默认只接受自包含包**：打包用于发送给对方平台/机器时，打包器先按 Path Flavor 扫描所有绝对路径引用；存在包外引用时默认动作是「先打包收编再生成 ZIP」，只有用户显式选择保留外部引用才直接压缩并明确警告对方需 relink。
+- **解压前 Zip Slip 与符号链接硬防护（任何条目落盘前强制执行，优先级高于任何改名清洗）**：为防条目形如 `<名称>.dogscproject/../../outside.bin` 穿过单层根目录检查写到解压根之外，解压必须遵守以下铁律：
+  1. 先解压到本次新建的专用**空临时 staging 目录**，全部条目安全校验通过后再把完整 `<名称>.dogscproject/` 目录整体移动到目标位置；任何一条安全校验失败即清理整个 staging 目录，**不在目标位置留下解了一半的工程包**；
+  2. 遇到以下任一情况，**直接判定整个 ZIP 不安全并整包拒绝**（报错列出具体违规条目路径，**严禁用改名清洗把非法条目变成合法条目继续写**）：条目名为空；以 `/` 或 `\` 开头的 rooted/绝对路径；含盘符冒号（如 `C:`）；UNC 或 Windows 设备路径（以 `\\` 开头，或含 `\\?\`、`\\.\` 形态）；按 `/` 或 `\` 切分后存在等于 `..` 的分量；条目是符号链接（ZIP Unix mode 含 `S_IFLNK` 位）或其它 reparse point（解压过程绝不创建符号链接或目录联接）；
+  3. 每个条目计算的完整目标路径 `Path.GetFullPath` 必须严格以 staging 根目录的完整路径**加末尾路径分隔符**为前缀（防同级 `root2` 误命中前缀 `root`），且顶层必须恰好只有一个 `<名称>.dogscproject/` 根目录；
+  4. 必写 Zip Slip 安全 golden 测试：构造含 `<root>/../evil`、`<root>/a/../../evil`、绝对路径、`C:/...`、UNC 路径及伪造 symlink mode 的内存 ZIP，断言全部整包拒绝、staging 清理干净、系统临时目录外 0 文件落盘。
+- **非安全类文件名的解包端规范化与 HTML 例外**：通过上述 Zip Slip 安全门禁后，对于不含安全风险的纯文件名问题（如普通图片文件名含 `%` 或 `*`、尾随空格或同目录大小写冲突），解压器对**新解压出的副本**按 §2.3 第 6 条做安全改名并同步更新新副本 `project.json` 全部对应引用（保留改名对照记录供核对），绝不静默丢弃文件或覆盖同名文件；**若检测到 HTML 内部相对依赖名本身无法在 NTFS 落盘（如依赖名含 `?`）或涉及 HTML 依赖目录冲突，不在磁盘盲改，按 §2.3 第 7 条在 staging 阶段报 repackage 错误并整包清理，不产出断链工程**。
+
+### 7.5 跨路径可移植性 golden 测试要求【契约要求】
+`Windows/tests/` 至少内置以下文本级 golden 用例（可用最小 `project.json` 夹具）：
+- `D:/素材/a.mp4`（WindowsDriveAbsolute）与 `//nas/share/a.mp4` / `\\nas\share\a.mp4`（WindowsUNC）在 Windows 解析为外部绝对路径，在模拟 Mac 规则（仅 `hasPrefix("/")`）下被证明不是有效包内引用，从而验证 Collect 收编能消除这类路径；
+- `/Users/example/Videos/a.mp4`（PosixAbsolute）在 Windows 解析为外来 `PosixAbsolute` 并直接标离线（**绝不映射成 `C:/Users/...`**）；
+- 包内含 `CON.mp4`、`a?.png`、`note.`、`A.png` 与 `a.png` 同目录的**普通非 HTML 依赖素材**在收编后全部被规范化为 Windows 安全名，且 `project.json` 所有引用同步更新、重开无离线；
+- **HTML 依赖 golden**：① 含合法 `./img/a.png`、`../css/s.css` 的 HTML 包收编后目录相对结构不变、HTML 文件字节未改动、页面正常渲染无断链；② **嵌套 JS 递归依赖 golden**：构造 `index.html → scripts/main.js → import "./util.js"`（另含一个 `.dmhtml` 或 `.mjs` 嵌套引用分支）样例，断言入口 HTML、`main.js`、`util.js`（及嵌套文件）全部被收编进包且相对目录不变、HTML/JS 字节未被改写、最小公共目录包含入口文件，并用 WebView2 加载确认脚本执行无 404；③ 含 `./a?.png`（或 JS 内 `import "./a?.js"`）非法依赖名的收编时返回明确指出入口 HTML 与依赖名的 repackage 错误且不产出断链工程；
+- **ZIP 安全 golden**：含 `<root>/../x`、`<root>/a/../../x`、盘符/UNC 绝对路径、伪造 symlink mode 条目的 ZIP 均整包拒绝且 staging 清空。
 
 ---
 
