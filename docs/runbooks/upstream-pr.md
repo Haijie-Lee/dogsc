@@ -112,7 +112,11 @@ HTTPS_PROXY=http://127.0.0.1:7897 gh pr create --repo laogou717/dogsc --base mai
 
 ```bash
 # 在 Git Bash 中执行：把当前工作区的笔记文件作为一个新 commit 写到 notes 分支
-BASE=$(git rev-parse notes 2>/dev/null || git rev-parse upstream/main)
+if git show-ref --verify --quiet refs/heads/notes; then
+  BASE=$(git rev-parse refs/heads/notes)
+else
+  BASE=$(git rev-parse refs/remotes/upstream/main)
+fi
 TMPIDX="$(pwd)/.git/notes-index.tmp"
 rm -f "$TMPIDX"
 GIT_INDEX_FILE="$TMPIDX" git read-tree "$BASE"
