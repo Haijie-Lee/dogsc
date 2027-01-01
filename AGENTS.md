@@ -42,15 +42,14 @@ docs/
 - 历史名注：本层曾名「组件 CLAUDE.md」（≤1.2.0 模板），已改名「组件 AGENTS.md」；已播种项目不回改。
 <!-- /caliber:docs-map -->
 
-## 向上游提交 PR 纪律（常驻硬规则）
+## Git 分支与向上游提交 PR 纪律（常驻硬规则）
 
-> 完整操作手册、命令模板与存档备份脚本见 [docs/runbooks/upstream-pr.md](docs/runbooks/upstream-pr.md)。本节为每次会话常驻硬规则，优先于个人提交习惯。
+> 完整操作手册与干净 PR 生成命令模板见 [docs/runbooks/upstream-pr.md](docs/runbooks/upstream-pr.md)。本节为每次会话常驻硬规则，优先于个人提交习惯。
 
-1. **三分支分工**：`main` 仅作上游干净镜像（跟踪 `upstream/main`）；`pr/contribution` 或 `pr/<topic>` 是向上游提 PR 的干净分支；`notes` 是本地笔记与 `AGENTS.md` 存档分支（永不用于提 PR，永不合并进 `pr/*`）。
-2. **治理文件不入 PR**：`AGENTS.md`、`CONTEXT.md`、`docs/README.md`、`docs/learnings/`、`docs/research/` 及本手册 `docs/runbooks/upstream-pr.md` 在工作区保持未跟踪（本地 `.git/info/exclude` / 上游 `.gitignore` 忽略，切分支不丢失）；不得 commit 到 `main` 或 `pr/*`，不得在 `main` 或 `pr/*` 对它们 `git add -f`。需要存档备份时只提交到 `notes` 分支。
-3. **干净独立切分支**：提 PR 的分支从最新 `upstream/main` 切出（`pr/contribution` 承接单一进行中的主题；不同并行主题另建 `pr/<kebab-slug>`，不堆进已有开放 PR 的分支，也不从含私有笔记 commit 的分支切）。
-4. **禁改上游发版边界**：任何 PR 不得修改 `Resources/Info.plist` 的版本号/build 号，不得新建或修改 `.github/release-notes/`；不得提交 `Tests/**` 或 `AGENTS.md`（上游 `release.yml` 会拒绝发版）。
-5. **设计与本地化同步**：改 UI 遵循并同步 `docs/design-system.md`；新增/修改界面文案必须同步 `Resources/zh-Hans.lproj/Localizable.strings` 与 `Resources/en.lproj/Localizable.strings`；工具链差异与构建验证方式见 `docs/research/macos-live-verification.md`。
-6. **push 前必过差异自检**：必须先运行 `git diff --stat upstream/main...HEAD` 和 `git log --oneline upstream/main..HEAD`，确认变更只含预期代码文件、无私有笔记混入，才允许推送。
-7. **推送与外发确认**：只向 `origin`（个人 Fork `Haijie-Lee/dogsc`）推送，严禁 `git push upstream`（本地已设 `upstream` push URL 为 `DISABLE`）；`git push`、`gh pr create` 及任何 GitHub 外发动作前须先获用户明确确认。
-
+1. **`notes` 是日常开发主分支**：日常代码与本地文档（`AGENTS.md`、`CONTEXT.md`、`docs/research/` 等）都在 `notes` 分支上正常修改、`git add` 与 commit（文档在 `notes` 上已跟踪，直接正常提交即可）；`notes` 跟踪 `origin/notes`（个人 Fork `Haijie-Lee/dogsc`），只向 `origin` 推送。
+2. **`main` 与 `pr/*` 的角色**：`main` 仅作上游干净镜像（跟踪 `upstream/main`，只用来同步作者代码）；`pr/contribution` 及 `pr/<topic>` 只作为向作者提 PR 的干净出口分支（不含治理文档），不在上面做日常开发。
+3. **严禁从 `notes` 或 `main` 向上游提 PR**：向 `laogou717/dogsc` 提 PR 时 `head` 只能是 `Haijie-Lee:pr/...`；严禁把 `notes` 合并进 `pr/*`；不要点击 `notes` 分支的 `pull/new/notes` 链接或 GitHub 黄色「Open pull request」提示条去提 PR。
+4. **提 PR 优先走「干净出口」流程，不离开 `notes`**：由 Agent 按手册用临时 Git 索引（`upstream/main` 干净树 + 显式代码文件路径列表）生成干净 commit 并推到 `origin/pr/<slug>`，全程停留在 `notes` 分支。若手动切到 `pr/*` 分支，`AGENTS.md` 等笔记会被 Git 暂时移出工作区（切回 `notes` 自动恢复），切分支前必须先 commit 工作区改动。
+5. **禁改上游发版与私有边界**：PR 中不得含 `AGENTS.md`、`CONTEXT.md`、`docs/README.md`、`docs/learnings/`、`docs/research/`、`docs/runbooks/upstream-pr.md`，不得含 `Tests/**`（上游 `release.yml` 硬拒绝）；不得改 `Resources/Info.plist` 版本号/build 号或 `.github/release-notes/`。
+6. **设计与双语同步**：改 UI 遵循并同步 `docs/design-system.md`；界面文案同步更新 `Resources/zh-Hans.lproj/Localizable.strings` 与 `Resources/en.lproj/Localizable.strings`；构建与工具链差异见 `docs/research/macos-live-verification.md`。
+7. **push 与外发确认**：只向 `origin` 推送，严禁 `git push upstream`（本地已设 `upstream` push URL 为 `DISABLE`）；`git push`（含 `notes`）、`gh pr create` 及 GitHub 外发动作前须先获用户明确确认；PR 推送前必跑 `git diff --stat upstream/main...<pr-commit>` 确认只含预期代码文件。
