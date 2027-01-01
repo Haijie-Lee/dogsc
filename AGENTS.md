@@ -47,7 +47,7 @@ docs/
 > 完整操作手册、命令模板与存档备份脚本见 [docs/runbooks/upstream-pr.md](docs/runbooks/upstream-pr.md)。本节为每次会话常驻硬规则，优先于个人提交习惯。
 
 1. **三分支分工**：`main` 仅作上游干净镜像（跟踪 `upstream/main`）；`pr/contribution` 或 `pr/<topic>` 是向上游提 PR 的干净分支；`notes` 是本地笔记与 `AGENTS.md` 存档分支（永不用于提 PR，永不合并进 `pr/*`）。
-2. **治理文件不入 PR**：`AGENTS.md`、`CONTEXT.md`、`docs/README.md`、`docs/learnings/`、`docs/research/` 在工作区保持未跟踪（本地 `.git/info/exclude` / 上游 `.gitignore` 忽略，切分支不丢失）；不得 commit 到 `main` 或 `pr/*`，不得在 `pr/*` 对其 `git add -f`。需要存档备份时只提交到 `notes` 分支。
+2. **治理文件不入 PR**：`AGENTS.md`、`CONTEXT.md`、`docs/README.md`、`docs/learnings/`、`docs/research/` 及本手册 `docs/runbooks/upstream-pr.md` 在工作区保持未跟踪（本地 `.git/info/exclude` / 上游 `.gitignore` 忽略，切分支不丢失）；不得 commit 到 `main` 或 `pr/*`，不得在 `main` 或 `pr/*` 对它们 `git add -f`。需要存档备份时只提交到 `notes` 分支。
 3. **干净独立切分支**：提 PR 的分支从最新 `upstream/main` 切出（`pr/contribution` 承接单一进行中的主题；不同并行主题另建 `pr/<kebab-slug>`，不堆进已有开放 PR 的分支，也不从含私有笔记 commit 的分支切）。
 4. **禁改上游发版边界**：任何 PR 不得修改 `Resources/Info.plist` 的版本号/build 号，不得新建或修改 `.github/release-notes/`；不得提交 `Tests/**` 或 `AGENTS.md`（上游 `release.yml` 会拒绝发版）。
 5. **设计与本地化同步**：改 UI 遵循并同步 `docs/design-system.md`；新增/修改界面文案必须同步 `Resources/zh-Hans.lproj/Localizable.strings` 与 `Resources/en.lproj/Localizable.strings`；工具链差异与构建验证方式见 `docs/research/macos-live-verification.md`。

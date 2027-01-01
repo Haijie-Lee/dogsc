@@ -36,6 +36,7 @@
 /docs/README.md
 /docs/learnings/
 /docs/research/
+/docs/runbooks/upstream-pr.md
 ```
 
 ## 3. 标准提 PR 流程（从代码改动到 PR 交付）
@@ -77,6 +78,8 @@ HTTPS_PROXY=http://127.0.0.1:7897 gh pr create \
 ```bash
 git fetch upstream
 git switch -c pr/<kebab-slug> upstream/main
+# 注意：从 upstream/main 切出的新分支默认 upstream 跟踪是 upstream/main，
+# 首次推送务必显式带 origin 并加 -u（推到你自己的 Fork），不要直接敲裸 `git push`。
 # 改代码、git add <代码路径>、git commit ...
 git push -u origin pr/<kebab-slug>
 HTTPS_PROXY=http://127.0.0.1:7897 gh pr create --repo laogou717/dogsc --base main --head Haijie-Lee:pr/<kebab-slug>
