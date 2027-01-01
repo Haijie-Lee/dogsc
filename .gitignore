@@ -23,3 +23,14 @@ DerivedData/
 /open-check-project.command
 /AGENTS.md
 /Tests/
+
+# Windows development build outputs and downloaded local toolchains
+/Windows/.vs/
+/Windows/.idea/
+/Windows/**/bin/
+/Windows/**/obj/
+/Windows/artifacts/
+/Windows/out/
+/Windows/publish/
+*.user
+*.suo
